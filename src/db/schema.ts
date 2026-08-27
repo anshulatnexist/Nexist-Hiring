@@ -66,6 +66,11 @@ export const jobs = sqliteTable("jobs", {
   status: text("status").notNull().default("active"), // draft | active | closed
   description: text("description"),
   createdById: text("created_by_id").references(() => users.id),
+  // Pre-screening settings (see pre_screening_questions below)
+  preScreeningPassScore: integer("pre_screening_pass_score").notNull().default(0),
+  preScreeningEvaluationEnabled: integer("pre_screening_evaluation_enabled", { mode: "boolean" })
+    .notNull()
+    .default(false),
   ...timestamps,
 });
 
@@ -155,6 +160,50 @@ export const automationRuns = sqliteTable("automation_runs", {
   createdAt: integer("created_at", { mode: "timestamp" })
     .notNull()
     .$defaultFn(() => new Date()),
+});
+
+// ---------------------------------------------------------------------------
+// Pre-Screening (per-job scored screening questions, distinct from Assessments)
+// ---------------------------------------------------------------------------
+
+export const preScreeningQuestions = sqliteTable("pre_screening_questions", {
+  id: id(),
+  jobId: text("job_id")
+    .notNull()
+    .references(() => jobs.id, { onDelete: "cascade" }),
+  prompt: text("prompt").notNull(),
+  type: text("type").notNull(), // yes_no | mcq | numeric | short_answer
+  options: text("options").notNull().default("[]"), // JSON array, for mcq
+  correctAnswer: text("correct_answer"), // JSON; auto-scored for yes_no/mcq only
+  points: integer("points").notNull().default(0),
+  order: integer("order").notNull().default(0),
+  ...timestamps,
+});
+
+export const preScreeningInvites = sqliteTable("pre_screening_invites", {
+  id: id(),
+  jobCandidateId: text("job_candidate_id")
+    .notNull()
+    .references(() => jobCandidates.id, { onDelete: "cascade" }),
+  token: text("token").notNull().unique(),
+  status: text("status").notNull().default("invited"), // invited | completed
+  totalScore: real("total_score"),
+  maxScore: real("max_score"),
+  passed: integer("passed", { mode: "boolean" }),
+  invitedAt: integer("invited_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
+  completedAt: integer("completed_at", { mode: "timestamp" }),
+});
+
+export const preScreeningAnswers = sqliteTable("pre_screening_answers", {
+  id: id(),
+  inviteId: text("invite_id")
+    .notNull()
+    .references(() => preScreeningInvites.id, { onDelete: "cascade" }),
+  questionId: text("question_id")
+    .notNull()
+    .references(() => preScreeningQuestions.id, { onDelete: "cascade" }),
+  answer: text("answer").notNull().default("null"), // JSON
+  pointsAwarded: real("points_awarded").notNull().default(0),
 });
 
 // ---------------------------------------------------------------------------
