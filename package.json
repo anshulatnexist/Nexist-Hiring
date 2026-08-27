@@ -12,7 +12,7 @@
     "lint": "eslint",
     "db:push": "drizzle-kit push",
     "db:seed": "tsx src/db/seed.ts",
-    "deploy": "drizzle-kit push --force && next start"
+    "deploy": "next start"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.120.0",

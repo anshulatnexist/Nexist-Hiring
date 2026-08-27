@@ -39,6 +39,9 @@ yarn-error.log*
 /data/*.db-shm
 /data/*.db-wal
 
+# local Claude Code session/tooling state, not project source
+/.claude/scheduled_tasks.lock
+
 # vercel
 .vercel
 

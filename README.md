@@ -35,9 +35,8 @@ platform like Vercel/Netlify, which would reset the database on every request.
 Railway fits well and auto-deploys from this GitHub repo.
 
 1. **Create the project** — [railway.app/new](https://railway.app/new) → "Deploy from GitHub repo" → pick this repo.
-   `railway.json` already tells Railway how to build (Nixpacks) and start it (`npm run deploy`,
-   which pushes the current schema with `drizzle-kit push --force` and then starts the server —
-   safe to run on every deploy since it only adds/updates tables, it never seeds data).
+   `railway.json` tells Railway how to build (Nixpacks) and start it (`npm run deploy`, currently
+   just `next start` — see the warning below on why the schema push isn't part of this anymore).
 2. **Attach a volume** — in the service's Settings → Volumes, add a volume mounted at `/data`.
    Without this the SQLite file lives on ephemeral storage and gets wiped on every redeploy.
 3. **Set environment variables** — Settings → Variables, copy every key from
@@ -46,17 +45,53 @@ Railway fits well and auto-deploys from this GitHub repo.
    - `APP_URL` — the `https://*.up.railway.app` domain Railway assigns this service (Settings → Networking → Generate Domain, do this first so you have the URL)
    - `DATABASE_PATH` — `/data/app.db` (matching the volume mount path from step 2)
    - Any of the optional integration keys you want live rather than simulated
-4. **Seed the first admin user** — the schema push in step 1 creates empty tables, but you still
-   need a user to log in with. Run once, after the first successful deploy:
+4. **Push the schema, once** — after the first deploy boots (with empty tables, since nothing
+   creates them automatically — see below), create the tables via the
+   [Railway CLI](https://docs.railway.app/guides/cli), `railway link`ed to this project:
    ```bash
-   railway run npm run db:seed
+   railway ssh -s <service-name> -- npm run db:push
    ```
-   (needs the [Railway CLI](https://docs.railway.app/guides/cli), `railway link`ed to this project)
-   or open a shell for the service from the Railway dashboard and run `npm run db:seed` there.
+   `railway run` does **not** work for this — it executes locally with Railway's env vars
+   injected, not inside the container, so `DATABASE_PATH=/data/app.db` won't resolve to
+   anything on your machine. It has to be `railway ssh`, which opens a shell (or runs a command)
+   *inside* the running container where the volume is actually mounted.
+5. **Seed the first admin user**, same way:
+   ```bash
+   railway ssh -s <service-name> -- npm run db:seed
+   ```
    Don't run it again on the same volume — it isn't idempotent and will error on the second run
    (unique email constraint) rather than duplicate data.
 
 After this, every `git push` to the connected branch redeploys automatically.
+
+### ⚠️ Making schema changes later — do this manually, never automatically
+
+`npm run deploy` used to be `drizzle-kit push --force && next start`, so the schema
+self-updated on every boot. **This caused real data loss in production**: `drizzle-kit push`
+decided that adding two `NOT NULL` columns *with explicit `.default()` values* to the
+already-populated `jobs` table required a destructive table-recreate, printed
+`THIS ACTION WILL CAUSE DATA LOSS AND CANNOT BE REVERTED`, and `--force` sailed straight past
+that warning — wiping `jobs`/`job_candidates` (and everything cascading from them) in both the
+local dev DB and, since it runs on every deploy, production too, on the very next push. Both
+were recovered from the surviving data (`companies`/`users`/`candidates` were untouched), but
+it shouldn't have been possible to lose anything on a routine deploy in the first place.
+
+So: **`npm run deploy` no longer touches the schema.** When `src/db/schema.ts` changes, apply it
+to production as its own deliberate, reviewed step — never bundled into the automatic deploy:
+
+```bash
+railway ssh -s <service-name> -- npm run db:push
+```
+
+Run it **without** `--force`. If it reports "data-loss statements" or asks for confirmation,
+stop and actually read what it's proposing before doing anything — don't reflexively force past
+it. If it's genuinely just adding a column, forcing it through *shouldn't* be destructive; the
+incident above shows that assumption can be wrong even for a plain defaulted column, so verify
+row counts before and after regardless. A proper `drizzle-kit generate` + `drizzle-kit migrate`
+versioned-migrations workflow would remove this whole class of risk (reviewable SQL files
+instead of live schema-diffing against production) and is a good next improvement here — it
+wasn't adopted yet only because retrofitting migration history onto already-provisioned
+databases needs care and a dedicated pass, not because push-based sync is actually fine.
 
 ## What's real vs simulated right now
 
