@@ -22,6 +22,7 @@ import { STAGE_LABELS } from "@/lib/pipeline-constants";
 import {
   ACTION_FIXED_STAGE,
   evaluateCondition,
+  DEFAULT_GRAPH_TEMPLATE,
   type ActionKind,
   type ConditionOperator,
   type GraphEdge,
@@ -109,6 +110,47 @@ export async function saveAutomationGraphAction(jobId: string, nodes: GraphNode[
   }
 
   revalidatePath(`/jobs/${jobId}/automation`);
+}
+
+/**
+ * Populates a job's automation graph with the standard screen -> voice ->
+ * assess -> video -> shortlist funnel (replicated from Gappeo's own example
+ * job) and switches automation on. No-ops if the job already has any nodes,
+ * so it never clobbers a graph someone has customized. Safe to call from a
+ * request (createJobAction) or from a one-off script (no requireUser/
+ * revalidatePath — those only matter in a request context).
+ */
+export async function applyDefaultAutomationGraph(jobId: string) {
+  const existing = await db.query.automationNodes.findFirst({ where: eq(automationNodes.jobId, jobId) });
+  if (existing) return;
+
+  const idMap = new Map<string, string>();
+  for (const n of DEFAULT_GRAPH_TEMPLATE.nodes) {
+    const id = nanoid();
+    idMap.set(n.id, id);
+    await db.insert(automationNodes).values({
+      id,
+      jobId,
+      nodeType: n.nodeType,
+      kind: n.kind,
+      positionX: n.x,
+      positionY: n.y,
+      config: "{}",
+    });
+  }
+  for (const e of DEFAULT_GRAPH_TEMPLATE.edges) {
+    await db.insert(automationEdges).values({
+      id: nanoid(),
+      jobId,
+      sourceNodeId: idMap.get(e.source)!,
+      targetNodeId: idMap.get(e.target)!,
+      conditionField: null,
+      conditionOperator: e.conditionOperator,
+      conditionValue: e.conditionValue,
+    });
+  }
+
+  await db.update(jobs).set({ automationEnabled: true, updatedAt: new Date() }).where(eq(jobs.id, jobId));
 }
 
 export async function toggleAutomationEnabledAction(jobId: string, enabled: boolean) {

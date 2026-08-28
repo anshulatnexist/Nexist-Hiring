@@ -164,3 +164,100 @@ export interface GraphEdge {
   conditionOperator: ConditionOperator | null;
   conditionValue: number | null;
 }
+
+// ---------------------------------------------------------------------------
+// Default template — the standard "screen -> voice -> assess -> video ->
+// shortlist" funnel, replicated from Gappeo's own example job. Every trigger
+// branches on score: >=40% advances to the next stage, <=20% rejects.
+// Template node ids below are local labels only, remapped to real ids by
+// applyDefaultAutomationGraph() when actually inserted for a job.
+// ---------------------------------------------------------------------------
+
+interface TemplateNode {
+  id: string;
+  nodeType: NodeType;
+  kind: NodeKind;
+  x: number;
+  y: number;
+}
+interface TemplateEdge {
+  source: string;
+  target: string;
+  conditionOperator: ConditionOperator | null;
+  conditionValue: number | null;
+}
+
+const STEP_Y = 130;
+const REJECT_X_OFFSET = 260;
+
+function stage(index: number, mainKind: TriggerKind, actionKind: ActionKind) {
+  const x = 500 - index * 60;
+  const yTrigger = index * 2 * STEP_Y;
+  return {
+    trigger: { id: `trigger-${index}`, nodeType: "trigger" as NodeType, kind: mainKind, x, y: yTrigger },
+    action: { id: `action-${index}`, nodeType: "action" as NodeType, kind: actionKind, x, y: yTrigger + STEP_Y },
+    reject: {
+      id: `reject-${index}`,
+      nodeType: "action" as NodeType,
+      kind: "candidate_rejected" as ActionKind,
+      x: x + REJECT_X_OFFSET,
+      y: yTrigger + STEP_Y,
+    },
+  };
+}
+
+const s0 = stage(0, "candidate_created", "assign_pre_screening_stage");
+const s1 = stage(1, "pre_screen_completed", "assign_voice_call");
+const s2 = stage(2, "voice_call_completed", "assign_assessment_stage");
+const s3 = stage(3, "candidate_assessment_completed", "assign_video_call");
+const finalTrigger: TemplateNode = {
+  id: "trigger-4",
+  nodeType: "trigger",
+  kind: "video_call_completed",
+  x: 500 - 4 * 60,
+  y: 4 * 2 * STEP_Y,
+};
+const finalAction: TemplateNode = {
+  id: "action-4",
+  nodeType: "action",
+  kind: "candidate_shortlisted",
+  x: finalTrigger.x,
+  y: finalTrigger.y + STEP_Y,
+};
+const finalReject: TemplateNode = {
+  id: "reject-4",
+  nodeType: "action",
+  kind: "candidate_rejected",
+  x: finalTrigger.x + REJECT_X_OFFSET,
+  y: finalTrigger.y + STEP_Y,
+};
+
+export const DEFAULT_GRAPH_TEMPLATE: { nodes: TemplateNode[]; edges: TemplateEdge[] } = {
+  nodes: [
+    s0.trigger, s0.action, s0.reject,
+    s1.trigger, s1.action, s1.reject,
+    s2.trigger, s2.action, s2.reject,
+    s3.trigger, s3.action, s3.reject,
+    finalTrigger, finalAction, finalReject,
+  ],
+  edges: [
+    { source: s0.trigger.id, target: s0.action.id, conditionOperator: "gte", conditionValue: 40 },
+    { source: s0.trigger.id, target: s0.reject.id, conditionOperator: "lte", conditionValue: 20 },
+    { source: s0.action.id, target: s1.trigger.id, conditionOperator: null, conditionValue: null },
+
+    { source: s1.trigger.id, target: s1.action.id, conditionOperator: "gte", conditionValue: 40 },
+    { source: s1.trigger.id, target: s1.reject.id, conditionOperator: "lte", conditionValue: 20 },
+    { source: s1.action.id, target: s2.trigger.id, conditionOperator: null, conditionValue: null },
+
+    { source: s2.trigger.id, target: s2.action.id, conditionOperator: "gte", conditionValue: 40 },
+    { source: s2.trigger.id, target: s2.reject.id, conditionOperator: "lte", conditionValue: 20 },
+    { source: s2.action.id, target: s3.trigger.id, conditionOperator: null, conditionValue: null },
+
+    { source: s3.trigger.id, target: s3.action.id, conditionOperator: "gte", conditionValue: 40 },
+    { source: s3.trigger.id, target: s3.reject.id, conditionOperator: "lte", conditionValue: 20 },
+    { source: s3.action.id, target: finalTrigger.id, conditionOperator: null, conditionValue: null },
+
+    { source: finalTrigger.id, target: finalAction.id, conditionOperator: "gte", conditionValue: 40 },
+    { source: finalTrigger.id, target: finalReject.id, conditionOperator: "lte", conditionValue: 20 },
+  ],
+};

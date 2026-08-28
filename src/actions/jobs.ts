@@ -7,6 +7,7 @@ import { generateJobDescription } from "@/lib/integrations/llm";
 import { eq, and, desc, count } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { applyDefaultAutomationGraph } from "./automation-graph";
 
 export async function generateJobDescriptionAction(prompt: string) {
   await requireUser();
@@ -43,6 +44,8 @@ export async function createJobAction(input: {
     message: `Job "${job.title}" was created`,
     relatedId: job.id,
   });
+
+  await applyDefaultAutomationGraph(job.id);
 
   revalidatePath("/jobs");
   redirect(`/jobs/${job.id}`);
