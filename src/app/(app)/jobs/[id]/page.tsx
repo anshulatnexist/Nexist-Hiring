@@ -7,6 +7,8 @@ import { requireUser } from "@/lib/session";
 import { StageSelect, AddCandidateForm } from "./pipeline-controls";
 import { PreScreeningCell } from "./pre-screening-invite-button";
 import { listPreScreeningInvitesForJob } from "@/actions/prescreening";
+import { ensureFitScore } from "@/actions/pipeline";
+import { FitScoreBadge } from "@/components/fit-score-badge";
 
 export default async function JobCandidatesPage(props: PageProps<"/jobs/[id]">) {
   const { id } = await props.params;
@@ -17,7 +19,7 @@ export default async function JobCandidatesPage(props: PageProps<"/jobs/[id]">) 
   });
   if (!job) notFound();
 
-  const [pipeline, otherCandidates, preScreeningQs, preScreeningInvites] = await Promise.all([
+  const [rawPipeline, otherCandidates, preScreeningQs, preScreeningInvites] = await Promise.all([
     db
       .select({
         id: jobCandidates.id,
@@ -26,6 +28,7 @@ export default async function JobCandidatesPage(props: PageProps<"/jobs/[id]">) 
         name: candidates.name,
         email: candidates.email,
         designation: candidates.designation,
+        fitScore: jobCandidates.fitScore,
       })
       .from(jobCandidates)
       .innerJoin(candidates, eq(jobCandidates.candidateId, candidates.id))
@@ -34,6 +37,16 @@ export default async function JobCandidatesPage(props: PageProps<"/jobs/[id]">) 
     db.query.preScreeningQuestions.findMany({ where: eq(preScreeningQuestions.jobId, id) }),
     listPreScreeningInvitesForJob(id),
   ]);
+
+  // Lazily backfill fit scores for rows that predate this feature (or whose
+  // background compute on add-to-pipeline hasn't landed yet).
+  const pipeline = await Promise.all(
+    rawPipeline.map(async (p) => {
+      if (p.fitScore != null) return p;
+      const result = await ensureFitScore(p.id);
+      return { ...p, fitScore: result?.score ?? null };
+    }),
+  );
 
   const inPipelineIds = pipeline.map((p) => p.candidateId);
   const available = otherCandidates.filter((c) => !inPipelineIds.includes(c.id));
@@ -55,6 +68,7 @@ export default async function JobCandidatesPage(props: PageProps<"/jobs/[id]">) 
               <tr className="border-b border-border text-left text-xs uppercase text-muted">
                 <th className="py-2">Candidate</th>
                 <th className="py-2">Designation</th>
+                <th className="py-2">Resume Score</th>
                 <th className="py-2">Pre-Screening</th>
                 <th className="py-2">Stage</th>
               </tr>
@@ -69,6 +83,9 @@ export default async function JobCandidatesPage(props: PageProps<"/jobs/[id]">) 
                     <p className="text-xs text-muted">{p.email}</p>
                   </td>
                   <td className="py-2.5 text-muted">{p.designation ?? "—"}</td>
+                  <td className="py-2.5">
+                    <FitScoreBadge score={p.fitScore} />
+                  </td>
                   <td className="py-2.5">
                     <PreScreeningCell
                       jobCandidateId={p.id}

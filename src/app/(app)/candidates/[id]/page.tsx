@@ -14,7 +14,11 @@ import { eq, and } from "drizzle-orm";
 import { requireUser } from "@/lib/session";
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
-import { formatDate, initials } from "@/lib/utils";
+import { formatDate, relativeTime, initials } from "@/lib/utils";
+import { ensureFitScore } from "@/actions/pipeline";
+import { listCandidateActivity } from "@/actions/candidates";
+import { FitScoreBadge } from "@/components/fit-score-badge";
+import { NotesEditor } from "./notes-editor";
 
 export default async function CandidateProfilePage(props: PageProps<"/candidates/[id]">) {
   const { id } = await props.params;
@@ -25,11 +29,29 @@ export default async function CandidateProfilePage(props: PageProps<"/candidates
   });
   if (!candidate) notFound();
 
-  const pipeline = await db
-    .select({ jobTitle: jobs.title, jobId: jobs.id, stage: jobCandidates.stage })
+  const rawPipeline = await db
+    .select({
+      jcId: jobCandidates.id,
+      jobTitle: jobs.title,
+      jobId: jobs.id,
+      stage: jobCandidates.stage,
+      fitScore: jobCandidates.fitScore,
+      fitSummary: jobCandidates.fitSummary,
+    })
     .from(jobCandidates)
     .innerJoin(jobs, eq(jobCandidates.jobId, jobs.id))
     .where(eq(jobCandidates.candidateId, id));
+
+  const [pipeline, activity] = await Promise.all([
+    Promise.all(
+      rawPipeline.map(async (p) => {
+        if (p.fitScore != null) return p;
+        const result = await ensureFitScore(p.jcId);
+        return { ...p, fitScore: result?.score ?? null, fitSummary: result?.summary ?? null };
+      }),
+    ),
+    listCandidateActivity(id),
+  ]);
 
   const invites = await db
     .select({
@@ -92,6 +114,11 @@ export default async function CandidateProfilePage(props: PageProps<"/candidates
             <p className="text-sm capitalize">{candidate.source}</p>
             <p className="mt-1 text-xs text-muted">Added {formatDate(candidate.createdAt)}</p>
           </div>
+
+          <div className="card p-5">
+            <h3 className="mb-2 text-sm font-semibold uppercase tracking-wide text-muted">Notes</h3>
+            <NotesEditor candidateId={candidate.id} initialNotes={candidate.notes ?? ""} />
+          </div>
         </div>
 
         <div className="col-span-2 space-y-6">
@@ -102,13 +129,19 @@ export default async function CandidateProfilePage(props: PageProps<"/candidates
             {pipeline.length === 0 ? (
               <p className="text-sm text-muted">Not attached to any job yet.</p>
             ) : (
-              <ul className="space-y-2">
+              <ul className="space-y-3">
                 {pipeline.map((p) => (
-                  <li key={p.jobId} className="flex items-center justify-between rounded-lg border border-border px-3 py-2">
-                    <Link href={`/jobs/${p.jobId}`} className="text-sm font-medium hover:text-brand-600">
-                      {p.jobTitle}
-                    </Link>
-                    <Badge tone="brand">{p.stage}</Badge>
+                  <li key={p.jobId} className="rounded-lg border border-border px-3 py-2.5">
+                    <div className="flex items-center justify-between">
+                      <Link href={`/jobs/${p.jobId}`} className="text-sm font-medium hover:text-brand-600">
+                        {p.jobTitle}
+                      </Link>
+                      <div className="flex items-center gap-3">
+                        <FitScoreBadge score={p.fitScore} size={26} />
+                        <Badge tone="brand">{p.stage}</Badge>
+                      </div>
+                    </div>
+                    {p.fitSummary && <p className="mt-1.5 text-xs text-muted">{p.fitSummary}</p>}
                   </li>
                 ))}
               </ul>
@@ -160,6 +193,27 @@ export default async function CandidateProfilePage(props: PageProps<"/candidates
                 <p className="text-sm text-muted">No AI interviews scheduled yet.</p>
               )}
             </div>
+          </div>
+
+          <div className="card p-6">
+            <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-muted">Activity</h3>
+            {activity.length === 0 ? (
+              <p className="text-sm text-muted">No activity recorded yet.</p>
+            ) : (
+              <ul className="space-y-3">
+                {activity.map((event) => (
+                  <li key={event.id} className="flex items-start gap-3 text-sm">
+                    <div className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-brand-500" />
+                    <div className="flex-1">
+                      <p className="text-foreground">{event.message}</p>
+                      <p className="text-xs text-muted" title={formatDate(event.createdAt)}>
+                        {relativeTime(event.createdAt)}
+                      </p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </div>
       </div>

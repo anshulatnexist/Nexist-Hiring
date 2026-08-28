@@ -123,6 +123,10 @@ export const jobCandidates = sqliteTable("job_candidates", {
     .references(() => candidates.id, { onDelete: "cascade" }),
   stage: text("stage").notNull().default("applied"),
   // applied | shortlisted | screening | interview | offer | hired | rejected
+  // AI fit score against this job, computed + cached lazily (nullable — safe
+  // additive columns, never NOT NULL on an already-populated table).
+  fitScore: real("fit_score"),
+  fitSummary: text("fit_summary"),
   ...timestamps,
 });
 

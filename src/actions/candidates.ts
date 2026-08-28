@@ -1,10 +1,18 @@
 "use server";
 
 import { db } from "@/db";
-import { candidates, activityEvents } from "@/db/schema";
+import {
+  candidates,
+  activityEvents,
+  jobCandidates,
+  assessmentInvites,
+  voiceInterviews,
+  videoInterviews,
+  preScreeningInvites,
+} from "@/db/schema";
 import { requireUser } from "@/lib/session";
 import { parseSmartSearchQuery } from "@/lib/integrations/llm";
-import { eq } from "drizzle-orm";
+import { eq, and, inArray, desc } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 
 export async function createCandidateAction(input: {
@@ -65,6 +73,53 @@ export async function smartSearchAction(query: string) {
     parsedSkills: skills,
     mocked,
   };
+}
+
+export async function updateCandidateNotesAction(candidateId: string, notes: string) {
+  const user = await requireUser();
+  await db
+    .update(candidates)
+    .set({ notes, updatedAt: new Date() })
+    .where(and(eq(candidates.id, candidateId), eq(candidates.companyId, user.companyId)));
+  revalidatePath(`/candidates/${candidateId}`);
+}
+
+/**
+ * activityEvents.relatedId isn't strongly typed to one table, so this
+ * gathers every id that could plausibly be "this candidate" — the candidate
+ * row itself, their job-pipeline rows, and every invite/interview scoped to
+ * either — and returns the matching events newest-first.
+ */
+export async function listCandidateActivity(candidateId: string) {
+  const jcRows = await db.query.jobCandidates.findMany({
+    where: eq(jobCandidates.candidateId, candidateId),
+  });
+  const jcIds = jcRows.map((r) => r.id);
+
+  const [invites, voice, video, preScreen] = await Promise.all([
+    db.query.assessmentInvites.findMany({ where: eq(assessmentInvites.candidateId, candidateId) }),
+    db.query.voiceInterviews.findMany({ where: eq(voiceInterviews.candidateId, candidateId) }),
+    db.query.videoInterviews.findMany({ where: eq(videoInterviews.candidateId, candidateId) }),
+    jcIds.length
+      ? db.query.preScreeningInvites.findMany({ where: inArray(preScreeningInvites.jobCandidateId, jcIds) })
+      : Promise.resolve([]),
+  ]);
+
+  const relatedIds = [
+    candidateId,
+    ...jcIds,
+    ...invites.map((i) => i.id),
+    ...voice.map((v) => v.id),
+    ...video.map((v) => v.id),
+    ...preScreen.map((p) => p.id),
+  ];
+  if (relatedIds.length === 0) return [];
+
+  return db.query.activityEvents.findMany({
+    where: inArray(activityEvents.relatedId, relatedIds),
+    orderBy: [desc(activityEvents.createdAt)],
+    limit: 30,
+  });
 }
 
 export async function bulkImportCandidatesAction(rows: Record<string, string>[]) {
