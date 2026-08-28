@@ -10,6 +10,7 @@ import {
   assessmentAnswers,
   activityEvents,
   candidates,
+  jobCandidates,
 } from "@/db/schema";
 import { requireUser } from "@/lib/session";
 import { eq, and, inArray } from "drizzle-orm";
@@ -19,6 +20,7 @@ import { nanoid } from "nanoid";
 import { sendMail } from "@/lib/integrations/email";
 import { runCode } from "@/lib/integrations/codeexec";
 import { finalizeInviteScore, scoreMcqAnswer } from "@/lib/scoring";
+import { fireAutomationTrigger } from "./automation-graph";
 
 // ---------------------------------------------------------------------------
 // Custom tests / questions ("My Tests" / "My Questions")
@@ -232,6 +234,17 @@ export async function submitAssessmentAction(
       message: `Assessment completed (${Math.round(result.percentage)}%)`,
       relatedId: invite.id,
     });
+
+    if (assessment.jobId) {
+      const jc = await db.query.jobCandidates.findFirst({
+        where: and(eq(jobCandidates.candidateId, invite.candidateId), eq(jobCandidates.jobId, assessment.jobId)),
+      });
+      if (jc) {
+        void fireAutomationTrigger(assessment.jobId, jc.id, "candidate_assessment_completed", result.percentage).catch(
+          () => {},
+        );
+      }
+    }
   }
 
   return result;

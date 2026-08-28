@@ -1,9 +1,9 @@
 "use server";
 
 import { db } from "@/db";
-import { voiceInterviews, videoInterviews, candidates, jobs, activityEvents } from "@/db/schema";
+import { voiceInterviews, videoInterviews, candidates, jobs, jobCandidates, activityEvents } from "@/db/schema";
 import { requireUser } from "@/lib/session";
-import { eq, desc } from "drizzle-orm";
+import { eq, and, desc } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import {
   scheduleCall,
@@ -11,6 +11,17 @@ import {
 } from "@/lib/integrations/voice";
 import { createRoom, buildMockVideoTranscript } from "@/lib/integrations/video";
 import { summarizeInterviewTranscript } from "@/lib/integrations/llm";
+import { fireAutomationTrigger } from "./automation-graph";
+
+/** Voice/video calls are candidate-scoped with an optional jobId — resolve the
+ * pipeline row so a completed call can fire that job's automation graph. */
+async function findJobCandidateId(candidateId: string, jobId: string | null | undefined) {
+  if (!jobId) return null;
+  const jc = await db.query.jobCandidates.findFirst({
+    where: and(eq(jobCandidates.candidateId, candidateId), eq(jobCandidates.jobId, jobId)),
+  });
+  return jc?.id ?? null;
+}
 
 export async function scheduleVoiceInterviewAction(candidateId: string, jobId?: string) {
   const user = await requireUser();
@@ -50,6 +61,11 @@ export async function scheduleVoiceInterviewAction(candidateId: string, jobId?: 
         durationSec: 180,
       })
       .where(eq(voiceInterviews.id, row.id));
+
+    const jcId = await findJobCandidateId(candidateId, jobId);
+    if (jcId && jobId) {
+      void fireAutomationTrigger(jobId, jcId, "voice_call_completed", score).catch(() => {});
+    }
   }
 
   await db.insert(activityEvents).values({
@@ -94,6 +110,13 @@ export async function scheduleVideoInterviewAction(candidateId: string, jobId?: 
   }
 
   await db.update(videoInterviews).set(updates).where(eq(videoInterviews.id, row.id));
+
+  if (room.isMock && updates.aiScore != null) {
+    const jcId = await findJobCandidateId(candidateId, jobId);
+    if (jcId && jobId) {
+      void fireAutomationTrigger(jobId, jcId, "video_call_completed", updates.aiScore).catch(() => {});
+    }
+  }
 
   await db.insert(activityEvents).values({
     companyId: user.companyId,

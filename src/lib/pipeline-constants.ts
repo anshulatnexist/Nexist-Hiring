@@ -6,6 +6,7 @@ export const STAGES = [
   "offer",
   "hired",
   "rejected",
+  "on_hold",
 ] as const;
 
 export const STAGE_LABELS: Record<string, string> = {
@@ -16,4 +17,5 @@ export const STAGE_LABELS: Record<string, string> = {
   offer: "Offer",
   hired: "Hired",
   rejected: "Rejected",
+  on_hold: "On Hold",
 };

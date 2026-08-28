@@ -5,8 +5,8 @@ import { jobCandidates, candidates, jobs } from "@/db/schema";
 import { requireUser } from "@/lib/session";
 import { eq, and } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { runAutomationsForStageChange } from "./automations";
 import { scoreCandidateAgainstJob } from "@/lib/integrations/llm";
+import { fireAutomationTrigger } from "./automation-graph";
 
 export async function addCandidateToJobAction(jobId: string, candidateId: string) {
   const user = await requireUser();
@@ -29,10 +29,16 @@ export async function addCandidateToJobAction(jobId: string, candidateId: string
   revalidatePath(`/jobs/${jobId}`);
 
   // Fire-and-forget: compute the AI fit score in the background so adding a
-  // candidate doesn't block on an LLM call. Safe to ignore failures here —
-  // the pipeline table falls back to lazy compute-on-view (getOrComputeFitScore).
+  // candidate doesn't block on an LLM call, then fire the "candidate created"
+  // automation trigger with that score. Safe to ignore failures here — the
+  // pipeline table falls back to lazy compute-on-view (ensureFitScore).
   if (jobCandidateId) {
-    void ensureFitScore(jobCandidateId).catch(() => {});
+    const id = jobCandidateId;
+    void ensureFitScore(id)
+      .then((result) => {
+        if (result) return fireAutomationTrigger(jobId, id, "candidate_created", result.score);
+      })
+      .catch(() => {});
   }
 }
 
@@ -72,6 +78,4 @@ export async function updateStageAction(jobCandidateId: string, jobId: string, s
     .set({ stage, updatedAt: new Date() })
     .where(eq(jobCandidates.id, jobCandidateId));
   revalidatePath(`/jobs/${jobId}`);
-
-  await runAutomationsForStageChange(jobCandidateId, jobId, stage);
 }

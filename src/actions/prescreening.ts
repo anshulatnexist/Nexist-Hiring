@@ -15,6 +15,7 @@ import { eq, and, asc, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { nanoid } from "nanoid";
 import { sendMail } from "@/lib/integrations/email";
+import { fireAutomationTrigger } from "./automation-graph";
 
 export type PreScreeningQuestionType = "yes_no" | "mcq" | "numeric" | "short_answer";
 
@@ -236,6 +237,9 @@ export async function submitPreScreeningAction(token: string, answers: Record<st
     message: `${candidate?.name ?? "Candidate"} completed pre-screening for "${job.title}" (${totalScore}/${maxScore})`,
     relatedId: jc.id,
   });
+
+  const percentage = maxScore > 0 ? (totalScore / maxScore) * 100 : 0;
+  void fireAutomationTrigger(jc.jobId, jc.id, "pre_screen_completed", percentage).catch(() => {});
 
   revalidatePath(`/jobs/${jc.jobId}`);
   return { totalScore, maxScore, passed };
