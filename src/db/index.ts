@@ -1,21 +1,25 @@
-import { drizzle } from "drizzle-orm/better-sqlite3";
-import Database from "better-sqlite3";
-import fs from "node:fs";
-import path from "node:path";
+import { drizzle } from "drizzle-orm/node-postgres";
+import { Pool } from "pg";
 import * as schema from "./schema";
 
-const dbPath =
-  process.env.DATABASE_PATH ?? path.join(process.cwd(), "data", "app.db");
+// Postgres connection. On Replit, DATABASE_URL is provided automatically by
+// the app's built-in database (separate values for development and the
+// published app). Locally, point it at any Postgres instance.
+//
+// The pool is created lazily-safe: pg doesn't open a connection until the
+// first query, so importing this module during `next build` is harmless even
+// when no database is reachable at build time.
+const globalForDb = globalThis as unknown as { __nexistPool?: Pool };
 
-// Ensure the parent directory exists before opening. Matters both for a
-// fresh local checkout and for build environments (e.g. Next.js statically
-// evaluating this module while collecting page data) where a mounted
-// runtime volume's directory may not exist yet at build time.
-fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+const pool =
+  globalForDb.__nexistPool ??
+  new Pool({
+    connectionString: process.env.DATABASE_URL,
+    max: Number(process.env.DATABASE_POOL_MAX ?? 10),
+  });
 
-const sqlite = new Database(dbPath);
-sqlite.pragma("journal_mode = WAL");
-sqlite.pragma("foreign_keys = ON");
+// Reuse one pool across hot reloads in development.
+if (process.env.NODE_ENV !== "production") globalForDb.__nexistPool = pool;
 
-export const db = drizzle(sqlite, { schema });
+export const db = drizzle(pool, { schema });
 export type DB = typeof db;

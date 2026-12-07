@@ -4,22 +4,18 @@ An internal AI-powered hiring, assessment, and onboarding platform built for Nex
 
 It runs completely standalone with no external accounts — every AI/telephony/video feature has a "simulated" fallback so you can click through the whole product immediately. Connecting real accounts (see below) upgrades each feature to live behaviour one at a time.
 
-## Quick start
+## Quick start (local)
 
 ```bash
 npm install
-cp .env.example .env.local   # then fill in AUTH_SECRET at minimum (see below)
-npm run db:push              # creates the SQLite schema
+cp .env.example .env.local   # fill in AUTH_SECRET and DATABASE_URL (any Postgres 14+)
+npm run db:migrate           # creates the schema from the versioned SQL in drizzle/
 npm run db:seed              # loads sample company/jobs/candidates/tests
 npm run dev
 ```
 
-Open http://localhost:3000 and log in with:
-
-- **Email:** `support@nexist.com.au`
-- **Password:** `NexistHire#2026`
-
-(A second seeded user: `priya@nexist.com.au` / `Recruiter#2026`.) Change both passwords once you're ready to use this for real — there's no self-serve password-reset flow yet, so update them directly via Settings → Users, or re-seed.
+Open http://localhost:3000 and log in with the seeded admin (`support@nexist.com.au`, password in
+`src/db/seed.ts`). Change seeded passwords before real use — there's no self-serve reset flow yet.
 
 To generate `AUTH_SECRET`:
 
@@ -27,71 +23,37 @@ To generate `AUTH_SECRET`:
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
 
-## Deploying to Railway
+## Hosting on Replit
 
-This app stores everything in a local SQLite file (`better-sqlite3`), so it needs a
-host with a **persistent disk and a long-running process** — not a serverless
-platform like Vercel/Netlify, which would reset the database on every request.
-Railway fits well and auto-deploys from this GitHub repo.
+The app runs on Replit with Replit's built-in Postgres database. Replit sets `DATABASE_URL`
+automatically (one database for development, a separate one for the published app), so you never
+set it by hand there. `.replit` holds the run/build/publish commands.
 
-1. **Create the project** — [railway.app/new](https://railway.app/new) → "Deploy from GitHub repo" → pick this repo.
-   `railway.json` tells Railway how to build (Nixpacks) and start it (`npm run deploy`, currently
-   just `next start` — see the warning below on why the schema push isn't part of this anymore).
-2. **Attach a volume** — in the service's Settings → Volumes, add a volume mounted at `/data`.
-   Without this the SQLite file lives on ephemeral storage and gets wiped on every redeploy.
-3. **Set environment variables** — Settings → Variables, copy every key from
-   [.env.example](.env.example). At minimum:
-   - `AUTH_SECRET` — generate with the command in Quick start above
-   - `APP_URL` — the `https://*.up.railway.app` domain Railway assigns this service (Settings → Networking → Generate Domain, do this first so you have the URL)
-   - `DATABASE_PATH` — `/data/app.db` (matching the volume mount path from step 2)
-   - Any of the optional integration keys you want live rather than simulated
-4. **Push the schema, once** — after the first deploy boots (with empty tables, since nothing
-   creates them automatically — see below), create the tables via the
-   [Railway CLI](https://docs.railway.app/guides/cli), `railway link`ed to this project:
-   ```bash
-   railway ssh -s <service-name> -- npm run db:push
-   ```
-   `railway run` does **not** work for this — it executes locally with Railway's env vars
-   injected, not inside the container, so `DATABASE_PATH=/data/app.db` won't resolve to
-   anything on your machine. It has to be `railway ssh`, which opens a shell (or runs a command)
-   *inside* the running container where the volume is actually mounted.
-5. **Seed the first admin user**, same way:
-   ```bash
-   railway ssh -s <service-name> -- npm run db:seed
-   ```
-   Don't run it again on the same volume — it isn't idempotent and will error on the second run
-   (unique email constraint) rather than duplicate data.
+Secrets to add in Replit (Tools → Secrets): `AUTH_SECRET`, `APP_URL` (the published `*.replit.app`
+URL or custom domain), and any optional integration keys from `.env.example`.
 
-After this, every `git push` to the connected branch redeploys automatically.
+### Database changes — reviewed, never forced
 
-### ⚠️ Making schema changes later — do this manually, never automatically
+Schema changes are **never** forced through. (On Railway, an automatic `drizzle-kit push --force`
+on boot once wiped the `jobs`/`job_candidates` tables in production.)
 
-`npm run deploy` used to be `drizzle-kit push --force && next start`, so the schema
-self-updated on every boot. **This caused real data loss in production**: `drizzle-kit push`
-decided that adding two `NOT NULL` columns *with explicit `.default()` values* to the
-already-populated `jobs` table required a destructive table-recreate, printed
-`THIS ACTION WILL CAUSE DATA LOSS AND CANNOT BE REVERTED`, and `--force` sailed straight past
-that warning — wiping `jobs`/`job_candidates` (and everything cascading from them) in both the
-local dev DB and, since it runs on every deploy, production too, on the very next push. Both
-were recovered from the surviving data (`companies`/`users`/`candidates` were untouched), but
-it shouldn't have been possible to lose anything on a routine deploy in the first place.
+1. Edit `src/db/schema.ts`.
+2. `npm run db:generate` — writes a new SQL file into `drizzle/`. **Read it.** If it contains
+   `DROP` or table rebuilds you didn't intend, stop. Commit it with the code change.
+3. `npm run db:migrate` applies it to the **development** database.
+4. **Production** is updated by Replit when you publish: the Publish pane shows the database
+   changes, flags anything that could remove data, and lets you test against a copy of production
+   before you approve. Never approve a flagged data-loss change without understanding it.
 
-So: **`npm run deploy` no longer touches the schema.** When `src/db/schema.ts` changes, apply it
-to production as its own deliberate, reviewed step — never bundled into the automatic deploy:
+`db:push` has been removed on purpose.
 
-```bash
-railway ssh -s <service-name> -- npm run db:push
-```
+### One-off: moving the data from Railway (SQLite) to Replit (Postgres)
 
-Run it **without** `--force`. If it reports "data-loss statements" or asks for confirmation,
-stop and actually read what it's proposing before doing anything — don't reflexively force past
-it. If it's genuinely just adding a column, forcing it through *shouldn't* be destructive; the
-incident above shows that assumption can be wrong even for a plain defaulted column, so verify
-row counts before and after regardless. A proper `drizzle-kit generate` + `drizzle-kit migrate`
-versioned-migrations workflow would remove this whole class of risk (reviewable SQL files
-instead of live schema-diffing against production) and is a good next improvement here — it
-wasn't adopted yet only because retrofitting migration history onto already-provisioned
-databases needs care and a dedicated pass, not because push-based sync is actually fine.
+`npm run db:copy-from-sqlite -- <path-to-app.db>` copies every row of the old Railway SQLite file
+into an empty, freshly migrated Postgres database. It opens the SQLite file read-only, refuses to
+run if any target table already has rows, does everything in one transaction, and only commits if
+every table's row count matches. Add `--dry-run` to do the whole copy and roll it back.
+Full cutover steps are in the pull request that introduced this.
 
 ## What's real vs simulated right now
 
@@ -151,7 +113,7 @@ Powers: candidate assessment invites and messenger notification emails.
 ## Architecture
 
 - **Framework:** Next.js 16 (App Router, Server Actions, Turbopack)
-- **Database:** SQLite via `better-sqlite3` + Drizzle ORM (`src/db/schema.ts`) — swap to Postgres later by changing the Drizzle driver, the schema itself is portable
+- **Database:** Postgres via `pg` + Drizzle ORM (`src/db/schema.ts`), versioned SQL migrations in `drizzle/`
 - **Auth:** Auth.js (NextAuth v5), credentials provider, bcrypt password hashing, JWT sessions
 - **Styling:** Tailwind CSS v4
 - **Charts:** Recharts
@@ -189,4 +151,3 @@ The seeded assessment library (MCQ questions, coding-language catalogue, psychom
 - Twilio webhook (`/api/voice/webhook`) for the live conversational voice-call loop isn't implemented yet (see above).
 - No password-reset flow — reset via Settings → Users or by re-running the seed script.
 - Coding-question auto-grading beyond JS mock mode requires Judge0.
-- No Postgres migration yet if/when you outgrow SQLite (should be a small change — Drizzle's schema is already dialect-agnostic-ish, but `src/db/index.ts` currently hardcodes the `better-sqlite3` driver).

@@ -1,9 +1,11 @@
 import {
-  sqliteTable,
+  pgTable,
   text,
   integer,
-  real,
-} from "drizzle-orm/sqlite-core";
+  doublePrecision,
+  boolean,
+  timestamp,
+} from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
 import { nanoid } from "nanoid";
 
@@ -13,10 +15,10 @@ const id = () =>
     .$defaultFn(() => nanoid());
 
 const timestamps = {
-  createdAt: integer("created_at", { mode: "timestamp" })
+  createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .$defaultFn(() => new Date()),
-  updatedAt: integer("updated_at", { mode: "timestamp" })
+  updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()
     .$defaultFn(() => new Date()),
 };
@@ -25,19 +27,19 @@ const timestamps = {
 // Company / Users
 // ---------------------------------------------------------------------------
 
-export const companies = sqliteTable("companies", {
+export const companies = pgTable("companies", {
   id: id(),
   name: text("name").notNull(),
   slug: text("slug").notNull().unique(),
   logoUrl: text("logo_url"),
-  careerPageEnabled: integer("career_page_enabled", { mode: "boolean" })
+  careerPageEnabled: boolean("career_page_enabled")
     .notNull()
     .default(true),
   plan: text("plan").notNull().default("internal"), // internal | free | starter | growth | scale
   ...timestamps,
 });
 
-export const users = sqliteTable("users", {
+export const users = pgTable("users", {
   id: id(),
   companyId: text("company_id")
     .notNull()
@@ -54,7 +56,7 @@ export const users = sqliteTable("users", {
 // Jobs
 // ---------------------------------------------------------------------------
 
-export const jobs = sqliteTable("jobs", {
+export const jobs = pgTable("jobs", {
   id: id(),
   companyId: text("company_id")
     .notNull()
@@ -68,7 +70,7 @@ export const jobs = sqliteTable("jobs", {
   createdById: text("created_by_id").references(() => users.id),
   // Pre-screening settings (see pre_screening_questions below)
   preScreeningPassScore: integer("pre_screening_pass_score").notNull().default(0),
-  preScreeningEvaluationEnabled: integer("pre_screening_evaluation_enabled", { mode: "boolean" })
+  preScreeningEvaluationEnabled: boolean("pre_screening_evaluation_enabled")
     .notNull()
     .default(false),
   // Whole-graph on/off for the automation canvas (automation_nodes/edges below).
@@ -76,7 +78,7 @@ export const jobs = sqliteTable("jobs", {
   // NOT NULL column (even a defaulted one) here has previously triggered a
   // destructive table-recreate instead of a plain ALTER TABLE ADD COLUMN.
   // Treat null as "off" in application code.
-  automationEnabled: integer("automation_enabled", { mode: "boolean" }),
+  automationEnabled: boolean("automation_enabled"),
   ...timestamps,
 });
 
@@ -84,7 +86,7 @@ export const jobs = sqliteTable("jobs", {
 // Candidates
 // ---------------------------------------------------------------------------
 
-export const candidates = sqliteTable("candidates", {
+export const candidates = pgTable("candidates", {
   id: id(),
   companyId: text("company_id")
     .notNull()
@@ -100,7 +102,7 @@ export const candidates = sqliteTable("candidates", {
   ...timestamps,
 });
 
-export const candidateLists = sqliteTable("candidate_lists", {
+export const candidateLists = pgTable("candidate_lists", {
   id: id(),
   companyId: text("company_id")
     .notNull()
@@ -109,7 +111,7 @@ export const candidateLists = sqliteTable("candidate_lists", {
   ...timestamps,
 });
 
-export const candidateListMembers = sqliteTable("candidate_list_members", {
+export const candidateListMembers = pgTable("candidate_list_members", {
   id: id(),
   listId: text("list_id")
     .notNull()
@@ -119,7 +121,7 @@ export const candidateListMembers = sqliteTable("candidate_list_members", {
     .references(() => candidates.id, { onDelete: "cascade" }),
 });
 
-export const jobCandidates = sqliteTable("job_candidates", {
+export const jobCandidates = pgTable("job_candidates", {
   id: id(),
   jobId: text("job_id")
     .notNull()
@@ -131,7 +133,7 @@ export const jobCandidates = sqliteTable("job_candidates", {
   // applied | shortlisted | screening | interview | offer | hired | rejected
   // AI fit score against this job, computed + cached lazily (nullable — safe
   // additive columns, never NOT NULL on an already-populated table).
-  fitScore: real("fit_score"),
+  fitScore: doublePrecision("fit_score"),
   fitSummary: text("fit_summary"),
   ...timestamps,
 });
@@ -145,7 +147,7 @@ export const jobCandidates = sqliteTable("job_candidates", {
 // declaration in place means push never has a reason to propose dropping it.)
 // ---------------------------------------------------------------------------
 
-export const jobAutomations = sqliteTable("job_automations", {
+export const jobAutomations = pgTable("job_automations", {
   id: id(),
   jobId: text("job_id")
     .notNull()
@@ -156,13 +158,13 @@ export const jobAutomations = sqliteTable("job_automations", {
   actionType: text("action_type").notNull(),
   // send_email | send_assessment | schedule_voice | schedule_video | move_stage
   actionConfig: text("action_config").notNull().default("{}"), // JSON, shape depends on actionType
-  isActive: integer("is_active", { mode: "boolean" }).notNull().default(true),
+  isActive: boolean("is_active").notNull().default(true),
   runCount: integer("run_count").notNull().default(0),
-  lastRunAt: integer("last_run_at", { mode: "timestamp" }),
+  lastRunAt: timestamp("last_run_at", { withTimezone: true }),
   ...timestamps,
 });
 
-export const automationRuns = sqliteTable("automation_runs", {
+export const automationRuns = pgTable("automation_runs", {
   id: id(),
   automationId: text("automation_id")
     .notNull()
@@ -172,7 +174,7 @@ export const automationRuns = sqliteTable("automation_runs", {
     .references(() => jobCandidates.id, { onDelete: "cascade" }),
   status: text("status").notNull().default("success"), // success | failed
   detail: text("detail"),
-  createdAt: integer("created_at", { mode: "timestamp" })
+  createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .$defaultFn(() => new Date()),
 });
@@ -188,7 +190,7 @@ export const automationRuns = sqliteTable("automation_runs", {
 // actually fires from its own real-world hook, not by walking the graph.
 // ---------------------------------------------------------------------------
 
-export const automationNodes = sqliteTable("automation_nodes", {
+export const automationNodes = pgTable("automation_nodes", {
   id: id(),
   jobId: text("job_id")
     .notNull()
@@ -200,13 +202,13 @@ export const automationNodes = sqliteTable("automation_nodes", {
   // actions: assign_voice_call | assign_video_call | assign_pre_screening_stage |
   //   assign_assessment_stage | candidate_shortlisted | candidate_hired |
   //   candidate_rejected | candidate_on_hold | send_email | update_hiring_status
-  positionX: real("position_x").notNull().default(0),
-  positionY: real("position_y").notNull().default(0),
+  positionX: doublePrecision("position_x").notNull().default(0),
+  positionY: doublePrecision("position_y").notNull().default(0),
   config: text("config").notNull().default("{}"), // JSON, shape depends on kind
   ...timestamps,
 });
 
-export const automationEdges = sqliteTable("automation_edges", {
+export const automationEdges = pgTable("automation_edges", {
   id: id(),
   jobId: text("job_id")
     .notNull()
@@ -220,11 +222,11 @@ export const automationEdges = sqliteTable("automation_edges", {
   // Only set on trigger -> action edges; null on action -> trigger edges.
   conditionField: text("condition_field"),
   conditionOperator: text("condition_operator"), // gte | lte | gt | lt | eq
-  conditionValue: real("condition_value"),
+  conditionValue: doublePrecision("condition_value"),
   ...timestamps,
 });
 
-export const automationNodeRuns = sqliteTable("automation_node_runs", {
+export const automationNodeRuns = pgTable("automation_node_runs", {
   id: id(),
   nodeId: text("node_id")
     .notNull()
@@ -234,7 +236,7 @@ export const automationNodeRuns = sqliteTable("automation_node_runs", {
     .references(() => jobCandidates.id, { onDelete: "cascade" }),
   status: text("status").notNull().default("success"), // success | failed
   detail: text("detail"),
-  createdAt: integer("created_at", { mode: "timestamp" })
+  createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .$defaultFn(() => new Date()),
 });
@@ -243,7 +245,7 @@ export const automationNodeRuns = sqliteTable("automation_node_runs", {
 // Pre-Screening (per-job scored screening questions, distinct from Assessments)
 // ---------------------------------------------------------------------------
 
-export const preScreeningQuestions = sqliteTable("pre_screening_questions", {
+export const preScreeningQuestions = pgTable("pre_screening_questions", {
   id: id(),
   jobId: text("job_id")
     .notNull()
@@ -257,21 +259,21 @@ export const preScreeningQuestions = sqliteTable("pre_screening_questions", {
   ...timestamps,
 });
 
-export const preScreeningInvites = sqliteTable("pre_screening_invites", {
+export const preScreeningInvites = pgTable("pre_screening_invites", {
   id: id(),
   jobCandidateId: text("job_candidate_id")
     .notNull()
     .references(() => jobCandidates.id, { onDelete: "cascade" }),
   token: text("token").notNull().unique(),
   status: text("status").notNull().default("invited"), // invited | completed
-  totalScore: real("total_score"),
-  maxScore: real("max_score"),
-  passed: integer("passed", { mode: "boolean" }),
-  invitedAt: integer("invited_at", { mode: "timestamp" }).$defaultFn(() => new Date()),
-  completedAt: integer("completed_at", { mode: "timestamp" }),
+  totalScore: doublePrecision("total_score"),
+  maxScore: doublePrecision("max_score"),
+  passed: boolean("passed"),
+  invitedAt: timestamp("invited_at", { withTimezone: true }).$defaultFn(() => new Date()),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
 });
 
-export const preScreeningAnswers = sqliteTable("pre_screening_answers", {
+export const preScreeningAnswers = pgTable("pre_screening_answers", {
   id: id(),
   inviteId: text("invite_id")
     .notNull()
@@ -280,14 +282,14 @@ export const preScreeningAnswers = sqliteTable("pre_screening_answers", {
     .notNull()
     .references(() => preScreeningQuestions.id, { onDelete: "cascade" }),
   answer: text("answer").notNull().default("null"), // JSON
-  pointsAwarded: real("points_awarded").notNull().default(0),
+  pointsAwarded: doublePrecision("points_awarded").notNull().default(0),
 });
 
 // ---------------------------------------------------------------------------
 // Assessments / Test library
 // ---------------------------------------------------------------------------
 
-export const tests = sqliteTable("tests", {
+export const tests = pgTable("tests", {
   id: id(),
   companyId: text("company_id").references(() => companies.id, {
     onDelete: "cascade",
@@ -298,11 +300,11 @@ export const tests = sqliteTable("tests", {
   level: text("level").notNull().default("Beginner"), // Beginner | Advanced
   language: text("language"), // for coding tests
   durationMins: integer("duration_mins").notNull().default(20),
-  isGlobal: integer("is_global", { mode: "boolean" }).notNull().default(false),
+  isGlobal: boolean("is_global").notNull().default(false),
   ...timestamps,
 });
 
-export const questions = sqliteTable("questions", {
+export const questions = pgTable("questions", {
   id: id(),
   testId: text("test_id")
     .notNull()
@@ -315,7 +317,7 @@ export const questions = sqliteTable("questions", {
   order: integer("order").notNull().default(0),
 });
 
-export const assessments = sqliteTable("assessments", {
+export const assessments = pgTable("assessments", {
   id: id(),
   companyId: text("company_id")
     .notNull()
@@ -327,7 +329,7 @@ export const assessments = sqliteTable("assessments", {
   ...timestamps,
 });
 
-export const assessmentTests = sqliteTable("assessment_tests", {
+export const assessmentTests = pgTable("assessment_tests", {
   id: id(),
   assessmentId: text("assessment_id")
     .notNull()
@@ -337,7 +339,7 @@ export const assessmentTests = sqliteTable("assessment_tests", {
     .references(() => tests.id, { onDelete: "cascade" }),
 });
 
-export const assessmentInvites = sqliteTable("assessment_invites", {
+export const assessmentInvites = pgTable("assessment_invites", {
   id: id(),
   assessmentId: text("assessment_id")
     .notNull()
@@ -348,18 +350,18 @@ export const assessmentInvites = sqliteTable("assessment_invites", {
   token: text("token").notNull().unique(),
   status: text("status").notNull().default("invited"),
   // invited | started | completed | expired
-  invitedAt: integer("invited_at", { mode: "timestamp" }).$defaultFn(
+  invitedAt: timestamp("invited_at", { withTimezone: true }).$defaultFn(
     () => new Date(),
   ),
-  startedAt: integer("started_at", { mode: "timestamp" }),
-  completedAt: integer("completed_at", { mode: "timestamp" }),
-  totalScore: real("total_score"),
-  maxScore: real("max_score"),
-  percentage: real("percentage"),
+  startedAt: timestamp("started_at", { withTimezone: true }),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+  totalScore: doublePrecision("total_score"),
+  maxScore: doublePrecision("max_score"),
+  percentage: doublePrecision("percentage"),
   aiSummary: text("ai_summary"),
 });
 
-export const assessmentAnswers = sqliteTable("assessment_answers", {
+export const assessmentAnswers = pgTable("assessment_answers", {
   id: id(),
   inviteId: text("invite_id")
     .notNull()
@@ -368,8 +370,8 @@ export const assessmentAnswers = sqliteTable("assessment_answers", {
     .notNull()
     .references(() => questions.id, { onDelete: "cascade" }),
   answer: text("answer").notNull().default("null"), // JSON
-  isCorrect: integer("is_correct", { mode: "boolean" }),
-  pointsAwarded: real("points_awarded").notNull().default(0),
+  isCorrect: boolean("is_correct"),
+  pointsAwarded: doublePrecision("points_awarded").notNull().default(0),
   timeTakenSec: integer("time_taken_sec"),
 });
 
@@ -377,7 +379,7 @@ export const assessmentAnswers = sqliteTable("assessment_answers", {
 // AI Voice + Video interviews
 // ---------------------------------------------------------------------------
 
-export const voiceInterviews = sqliteTable("voice_interviews", {
+export const voiceInterviews = pgTable("voice_interviews", {
   id: id(),
   companyId: text("company_id")
     .notNull()
@@ -389,18 +391,18 @@ export const voiceInterviews = sqliteTable("voice_interviews", {
   status: text("status").notNull().default("scheduled"),
   // scheduled | in_progress | completed | failed | cancelled
   phoneNumber: text("phone_number"),
-  scheduledAt: integer("scheduled_at", { mode: "timestamp" }),
+  scheduledAt: timestamp("scheduled_at", { withTimezone: true }),
   providerCallId: text("provider_call_id"), // e.g. Twilio Call SID
   transcript: text("transcript"), // JSON array of {role, text, ts}
   durationSec: integer("duration_sec"),
-  aiScore: real("ai_score"),
+  aiScore: doublePrecision("ai_score"),
   aiSummary: text("ai_summary"),
   recordingUrl: text("recording_url"),
-  isMock: integer("is_mock", { mode: "boolean" }).notNull().default(true),
+  isMock: boolean("is_mock").notNull().default(true),
   ...timestamps,
 });
 
-export const videoInterviews = sqliteTable("video_interviews", {
+export const videoInterviews = pgTable("video_interviews", {
   id: id(),
   companyId: text("company_id")
     .notNull()
@@ -410,14 +412,14 @@ export const videoInterviews = sqliteTable("video_interviews", {
     .notNull()
     .references(() => candidates.id, { onDelete: "cascade" }),
   status: text("status").notNull().default("scheduled"),
-  scheduledAt: integer("scheduled_at", { mode: "timestamp" }),
+  scheduledAt: timestamp("scheduled_at", { withTimezone: true }),
   roomUrl: text("room_url"),
   providerRoomId: text("provider_room_id"),
   transcript: text("transcript"),
   recordingUrl: text("recording_url"),
-  aiScore: real("ai_score"),
+  aiScore: doublePrecision("ai_score"),
   aiSummary: text("ai_summary"),
-  isMock: integer("is_mock", { mode: "boolean" }).notNull().default(true),
+  isMock: boolean("is_mock").notNull().default(true),
   ...timestamps,
 });
 
@@ -425,7 +427,7 @@ export const videoInterviews = sqliteTable("video_interviews", {
 // Messenger
 // ---------------------------------------------------------------------------
 
-export const conversations = sqliteTable("conversations", {
+export const conversations = pgTable("conversations", {
   id: id(),
   companyId: text("company_id")
     .notNull()
@@ -435,11 +437,11 @@ export const conversations = sqliteTable("conversations", {
     onDelete: "cascade",
   }),
   title: text("title"),
-  lastMessageAt: integer("last_message_at", { mode: "timestamp" }),
+  lastMessageAt: timestamp("last_message_at", { withTimezone: true }),
   ...timestamps,
 });
 
-export const messages = sqliteTable("messages", {
+export const messages = pgTable("messages", {
   id: id(),
   conversationId: text("conversation_id")
     .notNull()
@@ -447,7 +449,7 @@ export const messages = sqliteTable("messages", {
   senderType: text("sender_type").notNull(), // user | candidate | system
   senderId: text("sender_id"),
   body: text("body").notNull(),
-  createdAt: integer("created_at", { mode: "timestamp" })
+  createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .$defaultFn(() => new Date()),
 });
@@ -456,7 +458,7 @@ export const messages = sqliteTable("messages", {
 // Onboarding
 // ---------------------------------------------------------------------------
 
-export const onboardingFlows = sqliteTable("onboarding_flows", {
+export const onboardingFlows = pgTable("onboarding_flows", {
   id: id(),
   companyId: text("company_id")
     .notNull()
@@ -467,7 +469,7 @@ export const onboardingFlows = sqliteTable("onboarding_flows", {
   ...timestamps,
 });
 
-export const onboardingInstances = sqliteTable("onboarding_instances", {
+export const onboardingInstances = pgTable("onboarding_instances", {
   id: id(),
   flowId: text("flow_id")
     .notNull()
@@ -477,13 +479,13 @@ export const onboardingInstances = sqliteTable("onboarding_instances", {
     .references(() => candidates.id, { onDelete: "cascade" }),
   currentStep: integer("current_step").notNull().default(0),
   status: text("status").notNull().default("in_progress"),
-  startedAt: integer("started_at", { mode: "timestamp" }).$defaultFn(
+  startedAt: timestamp("started_at", { withTimezone: true }).$defaultFn(
     () => new Date(),
   ),
-  completedAt: integer("completed_at", { mode: "timestamp" }),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
 });
 
-export const onboardingForms = sqliteTable("onboarding_forms", {
+export const onboardingForms = pgTable("onboarding_forms", {
   id: id(),
   companyId: text("company_id")
     .notNull()
@@ -493,7 +495,7 @@ export const onboardingForms = sqliteTable("onboarding_forms", {
   ...timestamps,
 });
 
-export const documents = sqliteTable("documents", {
+export const documents = pgTable("documents", {
   id: id(),
   companyId: text("company_id")
     .notNull()
@@ -504,17 +506,17 @@ export const documents = sqliteTable("documents", {
   name: text("name").notNull(),
   fileUrl: text("file_url"),
   status: text("status").notNull().default("pending"), // pending | signed | rejected
-  requestedAt: integer("requested_at", { mode: "timestamp" }).$defaultFn(
+  requestedAt: timestamp("requested_at", { withTimezone: true }).$defaultFn(
     () => new Date(),
   ),
-  completedAt: integer("completed_at", { mode: "timestamp" }),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
 });
 
 // ---------------------------------------------------------------------------
 // Settings / platform
 // ---------------------------------------------------------------------------
 
-export const apiKeys = sqliteTable("api_keys", {
+export const apiKeys = pgTable("api_keys", {
   id: id(),
   companyId: text("company_id")
     .notNull()
@@ -523,13 +525,13 @@ export const apiKeys = sqliteTable("api_keys", {
   prefix: text("prefix").notNull(),
   hashedKey: text("hashed_key").notNull(),
   status: text("status").notNull().default("active"),
-  lastUsedAt: integer("last_used_at", { mode: "timestamp" }),
-  createdAt: integer("created_at", { mode: "timestamp" })
+  lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .$defaultFn(() => new Date()),
 });
 
-export const integrationSettings = sqliteTable("integration_settings", {
+export const integrationSettings = pgTable("integration_settings", {
   id: id(),
   companyId: text("company_id")
     .notNull()
@@ -539,7 +541,7 @@ export const integrationSettings = sqliteTable("integration_settings", {
   ...timestamps,
 });
 
-export const activityEvents = sqliteTable("activity_events", {
+export const activityEvents = pgTable("activity_events", {
   id: id(),
   companyId: text("company_id")
     .notNull()
@@ -547,12 +549,12 @@ export const activityEvents = sqliteTable("activity_events", {
   type: text("type").notNull(), // voice | video | assessment | job | candidate | onboarding
   message: text("message").notNull(),
   relatedId: text("related_id"),
-  createdAt: integer("created_at", { mode: "timestamp" })
+  createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .$defaultFn(() => new Date()),
 });
 
-export const usageCounters = sqliteTable("usage_counters", {
+export const usageCounters = pgTable("usage_counters", {
   id: id(),
   companyId: text("company_id")
     .notNull()
@@ -561,7 +563,7 @@ export const usageCounters = sqliteTable("usage_counters", {
   // activeJobs | assessments | prescreening | resumeScoring | videoCall | voiceCall
   used: integer("used").notNull().default(0),
   limit: integer("limit").notNull().default(0),
-  periodEnd: integer("period_end", { mode: "timestamp" }),
+  periodEnd: timestamp("period_end", { withTimezone: true }),
 });
 
 // ---------------------------------------------------------------------------
