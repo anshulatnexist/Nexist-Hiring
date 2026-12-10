@@ -47,13 +47,15 @@ on boot once wiped the `jobs`/`job_candidates` tables in production.)
 
 `db:push` has been removed on purpose.
 
-### One-off: moving the data from Railway (SQLite) to Replit (Postgres)
+### Fresh production database
 
-`npm run db:copy-from-sqlite -- <path-to-app.db>` copies every row of the old Railway SQLite file
-into an empty, freshly migrated Postgres database. It opens the SQLite file read-only, refuses to
-run if any target table already has rows, does everything in one transaction, and only commits if
-every table's row count matches. Add `--dry-run` to do the whole copy and roll it back.
-Full cutover steps are in the pull request that introduced this.
+`npm run db:bootstrap` (with `ADMIN_EMAIL` and optionally `ADMIN_NAME`) creates the company, one
+admin login with a random password printed once, and the global test library. It refuses to run on
+a database that already has a company. `db:seed` loads demo data and is for development only. See
+`docs/REPLIT_CUTOVER.md` for the go-live steps.
+
+(`npm run db:copy-from-sqlite` remains available for importing an old Railway SQLite file into an
+empty database, if one ever turns up.)
 
 ## What's real vs simulated right now
 

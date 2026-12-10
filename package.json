@@ -14,7 +14,8 @@
     "deploy": "next start",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "db:copy-from-sqlite": "node --experimental-sqlite scripts/copy-sqlite-to-postgres.mjs"
+    "db:copy-from-sqlite": "node --experimental-sqlite scripts/copy-sqlite-to-postgres.mjs",
+    "db:bootstrap": "tsx src/db/bootstrap.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.120.0",
